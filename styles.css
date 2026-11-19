@@ -1030,3 +1030,7 @@ html, body {
 .visor-omit { background: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 14px; }
 .visor-omit ul { margin: 6px 0 0 18px; padding: 0; }
 .tar-emb { color: #1d4ed8 !important; font-weight: 600; }
+.tar-hist { font-size: 12px; color: #475569; background: #F8FAFC; border-left: 3px solid #94A3B8; padding: 6px 8px; margin-bottom: 6px; border-radius: 6px; }
+#ted-motivo { width: 100%; box-sizing: border-box; padding: 12px; font-size: 15px; border: 1px solid #cbd5e1; border-radius: 8px; }
+#tar-detalle .check-fila, #tar-form .check-fila { display: block; font-size: 14px; line-height: 1.4; }
+#tar-detalle .check-fila input, #tar-form .check-fila input { width: auto; margin-right: 6px; vertical-align: middle; }

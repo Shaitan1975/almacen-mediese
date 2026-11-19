@@ -2636,10 +2636,13 @@ const App = (() => {
       (t.notas ? '<div class="sub">📝 ' + esc(t.notas) + "</div>" : "") +
       ((t.embarques || []).length ? '<h3 class="tar-sub">🚚 Embarques</h3><table class="tar-tabla"><tr><th>Camión</th><th>Tarima Visor</th><th>PZ</th><th>Fecha</th></tr>' +
         t.embarques.map(e => "<tr><td>" + esc(e.camion) + "</td><td>" + esc(e.qr_id) + "</td><td>" + fmtNum(e.pz) + "</td><td>" + esc(e.fecha) + "</td></tr>").join("") + "</table>" : "") +
+      ((t.historial || []).length ? '<h3 class="tar-sub">✏️ Cambios</h3>' + t.historial.slice().reverse().map(x =>
+        '<div class="tar-hist"><b>' + esc(x.fecha) + "</b> · " + esc(x.por) + " · <i>" + esc(x.motivo) + "</i><br>Antes: " + esc(x.antes) + "<br>Ahora: " + esc(x.despues) + "</div>").join("") : "") +
       '<div class="tar-botones tar-acciones">';
     if (t.estado === "ABIERTA") h += '<button class="btn-primary" data-acc="continuar">➕ Agregar lotes</button>';
     if (t.estado !== "CANCELADA") h += '<button class="btn-secondary" data-acc="imprimir">🖨️ Reimprimir</button>';
     if (t.estado === "ABIERTA") h += '<button class="btn-secondary" data-acc="cerrar">🟡 Cerrar como parcial</button>';
+    if (t.estado !== "CANCELADA" && esSupervisor() && !(t.pz_embarcadas > 0)) h += '<button class="btn-secondary" data-acc="editar">✏️ Editar tarima</button>';
     if (t.estado !== "CANCELADA" && esSupervisor()) h += '<button class="btn-secondary" data-acc="cancelar">⚫ Cancelar tarima</button>';
     h += '<button class="btn-secondary" data-acc="lista">← Lista de tarimas</button></div>';
     const cont = $("tar-detalle");
@@ -2648,8 +2651,69 @@ const App = (() => {
     mostrarPanelTar("tar-detalle");
   }
 
+  // Editar cantidades / lotes / fechas de una tarima ya registrada (supervisor)
+  function editarTarima(t) {
+    const aISO = f => { const m = String(f || "").match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3] + "-" + m[2] + "-" + m[1] : ""; };
+    const fila = l => '<div class="tar-lote"><input type="text" class="tl-lote" placeholder="Lote" autocapitalize="characters" value="' + esc(l.lote || "") + '">' +
+      '<input type="number" class="tl-pz" placeholder="PZ" min="1" inputmode="numeric" value="' + esc(l.pz || "") + '">' +
+      '<input type="date" class="tl-fecha" max="' + hoyISO() + '" value="' + esc(aISO(l.fecha_prod) || l.fecha || "") + '">' +
+      '<button type="button" class="tl-quitar" title="Quitar">✖</button></div>';
+    const cont = $("tar-detalle");
+    cont.innerHTML = '<h3 class="tar-sub">✏️ Editar ' + esc(t.id) + "</h3>" +
+      '<div class="sub" style="margin-bottom:8px">' + esc(t.codigo) + " · " + esc(t.descripcion) + "</div>" +
+      '<p class="label-opcional">Corrige lotes, piezas o fechas. Si queda en menos de ' + fmtNum(t.capacidad) + ' PZ, la tarima vuelve a <b>abierta</b> para completarla después con <b>➕ Agregar lotes</b>.</p>' +
+      '<div id="ted-lotes">' + t.lotes.map(fila).join("") + "</div>" +
+      '<button id="ted-mas" type="button" class="btn-secondary" style="width:100%;margin:6px 0 10px;">+ Otro lote</button>' +
+      '<div class="tar-total"><div id="ted-total"></div><div class="tar-barra"><div id="ted-barra"></div></div></div>' +
+      '<label class="check-fila tar-cerrar" id="ted-cerrar-lbl"><input type="checkbox" id="ted-cerrar"' + (t.estado === "PARCIAL" ? " checked" : "") + '> Dejarla cerrada como <b>PARCIAL</b> (ya no se va a completar)</label>' +
+      '<div class="form-group"><label for="ted-motivo">Motivo del cambio *</label><input type="text" id="ted-motivo" placeholder="Ej. Se imprimió completa pero solo se hicieron 3,000 PZ"></div>' +
+      '<div id="ted-msg" class="send-status"></div>' +
+      '<div class="tar-botones"><button id="ted-guardar" class="btn-primary">💾 Guardar y reimprimir</button><button id="ted-cancelar" class="btn-secondary">Cancelar</button></div>';
+    const lotesBox = $("ted-lotes");
+    const leer = () => Array.from(lotesBox.querySelectorAll(".tar-lote")).map(d => ({
+      lote: d.querySelector(".tl-lote").value.trim().toUpperCase(), pz: Number(d.querySelector(".tl-pz").value) || 0,
+      fecha_prod: d.querySelector(".tl-fecha").value })).filter(l => l.lote || l.pz);
+    const total = () => {
+      const tot = leer().reduce((a, l) => a + l.pz, 0), cap = t.capacidad;
+      $("ted-total").textContent = fmtNum(tot) + " / " + fmtNum(cap) + " PZ" +
+        (tot > cap ? " ⚠️ se pasa por " + fmtNum(tot - cap) : tot === cap ? " ✅ COMPLETA" : " · quedará ABIERTA (faltan " + fmtNum(cap - tot) + ")");
+      const b = $("ted-barra"); b.style.width = Math.min(100, tot / cap * 100) + "%"; b.className = tot > cap ? "exceso" : tot === cap ? "llena" : "";
+      $("ted-cerrar-lbl").classList.toggle("hidden", tot >= cap);
+      return tot;
+    };
+    const activar = () => lotesBox.querySelectorAll(".tar-lote").forEach(d => {
+      d.querySelectorAll("input").forEach(i => { i.oninput = total; });
+      d.querySelector(".tl-quitar").onclick = () => { d.remove(); if (!lotesBox.children.length) { lotesBox.insertAdjacentHTML("beforeend", fila({ fecha: hoyISO() })); activar(); } total(); };
+    });
+    $("ted-mas").onclick = () => { lotesBox.insertAdjacentHTML("beforeend", fila({ fecha: hoyISO() })); activar(); total(); };
+    $("ted-cancelar").onclick = () => verDetalleTarima(t);
+    $("ted-guardar").onclick = async () => {
+      const st = $("ted-msg"), lotes = leer(), motivo = $("ted-motivo").value.trim();
+      if (!lotes.length) return msg(st, "Deja al menos un lote.", "error");
+      for (const l of lotes) {
+        if (!l.lote) return msg(st, "Hay un renglón sin lote.", "error");
+        if (!(l.pz > 0)) return msg(st, "Pon las PZ del lote " + l.lote + ".", "error");
+        if (!l.fecha_prod) return msg(st, "Pon la fecha de producción del lote " + l.lote + ".", "error");
+      }
+      if (total() > t.capacidad) return msg(st, "Se pasa de " + fmtNum(t.capacidad) + " PZ.", "error");
+      if (motivo.length < 3) return msg(st, "Escribe el motivo del cambio.", "error");
+      const raros = lotes.filter(l => !/^(LM|LB)/.test(l.lote)).map(l => l.lote);
+      if (raros.length && !confirm("Estos lotes no empiezan con LM o LB:\n" + raros.join(", ") + "\n\n¿Están bien escritos?")) return;
+      const btn = $("ted-guardar"); btn.disabled = true; msg(st, "Guardando...");
+      try {
+        const r = await api("tarima_editar", { id: t.id, lotes: lotes, motivo: motivo, cerrar: $("ted-cerrar").checked }, "POST");
+        if (!r.ok) return msg(st, "❌ " + r.error, "error");
+        imprimirTarima(r.tarima);
+        verDetalleTarima(r.tarima, "✅ " + r.mensaje);
+      } finally { btn.disabled = false; }
+    };
+    activar(); total();
+    mostrarPanelTar("tar-detalle");
+  }
+
   async function accionTarima(acc, t) {
     if (acc === "continuar") return continuarTarima(t);
+    if (acc === "editar") return editarTarima(t);
     if (acc === "imprimir") return imprimirTarima(t);
     if (acc === "lista") return cargarListaTarimas();
     let r;

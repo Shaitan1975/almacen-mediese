@@ -6,7 +6,7 @@
 // Al publicar cambios: sube el número de CACHE.
 // ═══════════════════════════════════════════════════════════════════
 
-const CACHE = "almacen-mediese-v3-20261110a";
+const CACHE = "almacen-mediese-v3-20261119a";
 const ARCHIVOS = [
   "./",
   "./index.html",
