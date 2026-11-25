@@ -2660,8 +2660,8 @@ const App = (() => {
       '<button type="button" class="tl-quitar" title="Quitar">✖</button></div>';
     const cont = $("tar-detalle");
     cont.innerHTML = '<h3 class="tar-sub">✏️ Editar ' + esc(t.id) + "</h3>" +
-      '<div class="sub" style="margin-bottom:8px">' + esc(t.codigo) + " · " + esc(t.descripcion) + "</div>" +
-      '<p class="label-opcional">Corrige lotes, piezas o fechas. Si queda en menos de ' + fmtNum(t.capacidad) + ' PZ, la tarima vuelve a <b>abierta</b> para completarla después con <b>➕ Agregar lotes</b>.</p>' +
+      '<div class="form-group"><label for="ted-producto">Producto</label><select id="ted-producto"></select></div>' +
+      '<p class="label-opcional">Corrige producto, lotes, piezas o fechas. Si queda en menos de ' + fmtNum(t.capacidad) + ' PZ, la tarima vuelve a <b>abierta</b> para completarla después con <b>➕ Agregar lotes</b>.</p>' +
       '<div id="ted-lotes">' + t.lotes.map(fila).join("") + "</div>" +
       '<button id="ted-mas" type="button" class="btn-secondary" style="width:100%;margin:6px 0 10px;">+ Otro lote</button>' +
       '<div class="tar-total"><div id="ted-total"></div><div class="tar-barra"><div id="ted-barra"></div></div></div>' +
@@ -2669,6 +2669,10 @@ const App = (() => {
       '<div class="form-group"><label for="ted-motivo">Motivo del cambio *</label><input type="text" id="ted-motivo" placeholder="Ej. Se imprimió completa pero solo se hicieron 3,000 PZ"></div>' +
       '<div id="ted-msg" class="send-status"></div>' +
       '<div class="tar-botones"><button id="ted-guardar" class="btn-primary">💾 Guardar y reimprimir</button><button id="ted-cancelar" class="btn-secondary">Cancelar</button></div>';
+    const prods = productosPT().slice();
+    if (!prods.some(p => p.codigo === t.codigo)) prods.unshift({ codigo: t.codigo, descripcion: t.descripcion });
+    $("ted-producto").innerHTML = prods.map(p => '<option value="' + esc(p.codigo) + '">' + esc(p.codigo + " · " + p.descripcion) + "</option>").join("");
+    $("ted-producto").value = t.codigo;
     const lotesBox = $("ted-lotes");
     const leer = () => Array.from(lotesBox.querySelectorAll(".tar-lote")).map(d => ({
       lote: d.querySelector(".tl-lote").value.trim().toUpperCase(), pz: Number(d.querySelector(".tl-pz").value) || 0,
@@ -2697,11 +2701,18 @@ const App = (() => {
       }
       if (total() > t.capacidad) return msg(st, "Se pasa de " + fmtNum(t.capacidad) + " PZ.", "error");
       if (motivo.length < 3) return msg(st, "Escribe el motivo del cambio.", "error");
+      const codigo = $("ted-producto").value;
+      const prod = productosPT().find(p => p.codigo === codigo) || { codigo: t.codigo, descripcion: t.descripcion };
+      // El prefijo del lote debe ir con el producto (LMK = original, LML = limón, LMC = chile)
+      const PREF = { "MKN 150": "LMK", "MKL 150": "LML", "MKC 150": "LMC" };
+      const pref = PREF[String(codigo).toUpperCase()];
+      const noVan = pref ? lotes.filter(l => /^LM[KLC]/.test(l.lote) && l.lote.slice(0, 3) !== pref).map(l => l.lote) : [];
+      if (noVan.length && !confirm("Estos lotes no son de " + codigo + " (deberían empezar con " + pref + "):\n" + noVan.join(", ") + "\n\n¿Guardar así?")) return;
       const raros = lotes.filter(l => !/^(LM|LB)/.test(l.lote)).map(l => l.lote);
       if (raros.length && !confirm("Estos lotes no empiezan con LM o LB:\n" + raros.join(", ") + "\n\n¿Están bien escritos?")) return;
       const btn = $("ted-guardar"); btn.disabled = true; msg(st, "Guardando...");
       try {
-        const r = await api("tarima_editar", { id: t.id, lotes: lotes, motivo: motivo, cerrar: $("ted-cerrar").checked }, "POST");
+        const r = await api("tarima_editar", { id: t.id, codigo: prod.codigo, descripcion: prod.descripcion || "", lotes: lotes, motivo: motivo, cerrar: $("ted-cerrar").checked }, "POST");
         if (!r.ok) return msg(st, "❌ " + r.error, "error");
         imprimirTarima(r.tarima);
         verDetalleTarima(r.tarima, "✅ " + r.mensaje);
