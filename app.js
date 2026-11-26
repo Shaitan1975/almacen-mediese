@@ -2547,12 +2547,17 @@ const App = (() => {
     const base = tar.actual ? tar.actual.pz_total : 0;
     const total = base + leerLotesTar().reduce((s, l) => s + l.pz, 0);
     const cap = tar.actual ? tar.actual.capacidad : tar.capacidad;
-    $("tar-total-txt").textContent = fmtNum(total) + " / " + fmtNum(cap) + " PZ" +
-      (total > cap ? " ⚠️ se pasa por " + fmtNum(total - cap) : total === cap ? " ✅ COMPLETA" : " · faltan " + fmtNum(cap - total));
+    const varias = !tar.actual && total > cap;
+    const n = Math.ceil(total / cap), resto = total % cap;
+    $("tar-total-txt").textContent = varias
+      ? fmtNum(total) + " PZ → se generan " + n + " tarimas: " + Math.floor(total / cap) + " completa(s) de " + fmtNum(cap) +
+        (resto ? " + 1 de " + fmtNum(resto) + ($("tar-cerrar").checked ? " (parcial cerrada)" : " (abierta)") : "")
+      : fmtNum(total) + " / " + fmtNum(cap) + " PZ" +
+        (total > cap ? " ⚠️ se pasa por " + fmtNum(total - cap) : total === cap ? " ✅ COMPLETA" : " · faltan " + fmtNum(cap - total));
     const b = $("tar-barra");
-    b.style.width = Math.min(100, total / cap * 100) + "%";
-    b.className = total > cap ? "exceso" : total === cap ? "llena" : "";
-    $("tar-cerrar").closest("label").classList.toggle("hidden", total >= cap);
+    b.style.width = (varias ? 100 : Math.min(100, total / cap * 100)) + "%";
+    b.className = varias ? "llena" : total > cap ? "exceso" : total === cap ? "llena" : "";
+    $("tar-cerrar").closest("label").classList.toggle("hidden", varias ? !resto : total >= cap);
     return { total: total, cap: cap };
   }
 
@@ -2583,6 +2588,7 @@ const App = (() => {
     $("tar-lotes").innerHTML = "";
     agregarRenglonTar({ fecha: hoyISO() });
     $("tar-cerrar").checked = false;
+    $("tar-cerrar").onchange = totalTar;
     msg($("tar-msg"), "");
     mostrarPanelTar("tar-form");
   }
@@ -2600,7 +2606,14 @@ const App = (() => {
     const raros = lotes.filter(l => !/^(LM|LB)/.test(l.lote)).map(l => l.lote);
     if (raros.length && !confirm("Estos lotes no empiezan con LM o LB (producto terminado):\n" + raros.join(", ") + "\n\n¿Están bien escritos?")) return;
     const { total, cap } = totalTar();
-    if (total > cap) return msg(st, "Se pasa de " + fmtNum(cap) + " PZ. Revisa las cantidades.", "error");
+    const varias = !tar.actual && total > cap;
+    if (total > cap && !varias) return msg(st, "Se pasa de " + fmtNum(cap) + " PZ. Revisa las cantidades.", "error");
+    if (varias) {
+      const n = Math.ceil(total / cap);
+      if (n > 40) return msg(st, "Serían " + n + " tarimas; el máximo de una vez es 40.", "error");
+      if (!confirm("Se van a generar " + n + " tarimas de " + $("tar-producto").value + " con " + fmtNum(total) + " PZ:\n\n" +
+        $("tar-total-txt").textContent.split("→ ")[1] + "\n\nSe imprimen " + n + " hojas (2 etiquetas por hoja). ¿Continuar?")) return;
+    }
 
     const btn = $("btn-tar-guardar");
     btn.disabled = true;
@@ -2611,10 +2624,14 @@ const App = (() => {
       if (tar.actual) r = await api("tarima_agregar", { id: tar.actual.id, lotes: lotes, cerrar: cerrar }, "POST");
       else {
         const p = (catalogoCache || []).find(i => i.codigo === $("tar-producto").value) || {};
-        r = await api("tarima_crear", { codigo: p.codigo, descripcion: p.descripcion || "", lotes: lotes, cerrar: cerrar }, "POST");
+        r = await api("tarima_crear", { codigo: p.codigo, descripcion: p.descripcion || "", lotes: lotes, cerrar: cerrar, varias: varias }, "POST");
       }
       if (!r.ok) return msg(st, "❌ " + r.error, "error");
       tar.actual = null;
+      if (r.tarimas && r.tarimas.length > 1) {
+        imprimirTarimas(r.tarimas);
+        return verVariasTarimas(r.tarimas, "✅ " + r.mensaje + " Si no se abrieron las etiquetas, usa 🖨️ Imprimir todas.");
+      }
       imprimirTarima(r.tarima);
       verDetalleTarima(r.tarima, "✅ " + r.mensaje + " Si no se abrió la etiqueta, usa 🖨️ Reimprimir.");
     } finally {
@@ -2754,11 +2771,37 @@ const App = (() => {
   }
 
   // Etiqueta hoja carta: se lee de lejos. Franja de color + semana para el PEPS visual.
-  async function imprimirTarima(t) {
+  function imprimirTarima(t) { return imprimirTarimas([t]); }
+
+  // Resumen después de generar varias tarimas de una vez
+  function verVariasTarimas(lista, aviso) {
+    const cont = $("tar-detalle");
+    cont.innerHTML = '<div class="send-status ok">' + esc(aviso) + "</div>" +
+      '<h3 class="tar-sub">🧱 ' + lista.length + " tarimas · " + esc(lista[0].codigo) + "</h3>" +
+      '<table class="tar-tabla"><tr><th>Tarima</th><th>Lotes</th><th>PZ</th><th>Estado</th></tr>' +
+      lista.map((t, i) => '<tr data-i="' + i + '" style="cursor:pointer"><td><b>' + esc(t.id) + "</b></td><td>" +
+        t.lotes.map(l => esc(l.lote) + " " + fmtNum(l.pz)).join("<br>") + "</td><td>" + fmtNum(t.pz_total) + "</td><td>" + esc(t.estado) + "</td></tr>").join("") +
+      "</table>" +
+      '<div class="tar-botones"><button id="tvar-imprimir" class="btn-primary">🖨️ Imprimir todas</button>' +
+      '<button id="tvar-lista" class="btn-secondary">Ver lista</button></div>';
+    cont.querySelectorAll("tr[data-i]").forEach(tr => { tr.onclick = () => verDetalleTarima(lista[Number(tr.dataset.i)]); });
+    $("tvar-imprimir").onclick = () => imprimirTarimas(lista);
+    $("tvar-lista").onclick = () => cargarListaTarimas();
+    mostrarPanelTar("tar-detalle");
+  }
+
+  async function imprimirTarimas(lista) {
     const w = window.open("", "_blank");
     if (!w) return alert("Permite las ventanas emergentes de este sitio para imprimir.");
     try { await cargarScript("qrcode.min.js"); }
     catch (e) { w.close(); return alert("No se pudo cargar el generador de QR. Revisa tu conexión."); }
+    const hojas = lista.map(t => { const una = etiquetaTarimaHTML_(t); return "<div class='hoja'>" + una + "<div class='corte'><span>✂ cortar aquí</span></div>" + una + "</div>"; }).join("");
+    const t = lista[0];
+    w.document.write(ESTILO_ETQ_TAR_(lista.length === 1 ? "Tarima " + t.id : lista.length + " tarimas " + t.id + " a " + lista[lista.length - 1].id, lista.length) + hojas + "</body></html>");
+    w.document.close();
+  }
+
+  function etiquetaTarimaHTML_(t) {
     const q = window.qrcode(0, "M");
     q.addData("TAR|" + t.id);
     q.make();
@@ -2780,8 +2823,12 @@ const App = (() => {
         (nota ? '<div class="nota">' + esc(nota) + "</div>" : "") +
       '</div><div class="qr">' + q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }) + '<div class="id">' + esc(t.id) + "</div></div></div>" +
       '<div class="firma">Impresa ' + new Date().toLocaleString("es-MX") + " · " + esc(usuarioActual ? usuarioActual.nombre : "") + "</div></div>";
-    w.document.write("<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
-      "<title>Tarima " + esc(t.id) + "</title><style>" +
+    return una;
+  }
+
+  function ESTILO_ETQ_TAR_(titulo, n) {
+    return "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>" +
+      "<title>" + esc(titulo) + "</title><style>" +
       "@page{size:letter;margin:7mm} *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}" +
       "body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#000}" +
       ".barra{padding:10px;background:#f1f5f9;font-size:14px} .barra button{font-size:16px;padding:8px 16px;margin-right:8px}" +
@@ -2799,11 +2846,10 @@ const App = (() => {
       ".tot{font-size:14pt;margin-top:auto} .tot b{font-size:30pt} .tot small{font-size:10pt} .nota{font-size:9.5pt;font-weight:bold}" +
       ".qr{width:46mm;flex:none;text-align:center;align-self:center} .qr svg{width:46mm;height:46mm;display:block} .id{font-size:13pt;font-weight:bold;margin-top:1mm}" +
       ".firma{font-size:7.5pt;color:#444;text-align:right}" +
+      ".hoja:last-child{break-after:auto;page-break-after:auto}" +
       "@media print{.barra{display:none}}" +
       "</style></head><body><div class='barra'><button onclick='window.print()'>🖨️ Imprimir</button>" +
-      "1 hoja carta con 2 copias: córtala por la línea y pega una en cada lado de la tarima · Escala 100%. Si tu impresora es en blanco y negro, el color se lee en el texto de la franja.</div>" +
-      "<div class='hoja'>" + una + "<div class='corte'><span>✂ cortar aquí</span></div>" + una + "</div></body></html>");
-    w.document.close();
+      (n > 1 ? "<b>" + n + " hojas</b> (una por tarima). " : "") + "Cada hoja carta trae 2 copias: córtala por la línea y pega una en cada lado de la tarima · Escala 100%. Si tu impresora es en blanco y negro, el color se lee en el texto de la franja.</div>";
   }
 
   // ═══════════════════════════════════════════════════════════════
