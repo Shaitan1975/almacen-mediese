@@ -450,6 +450,21 @@ const App = (() => {
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   }
 
+  // Tarimas PT: se permite fecha de producción hasta 30 días adelante (pide confirmar)
+  const DIAS_FUTURO_TAR = 30;
+  function maxFechaTarISO() {
+    const d = new Date(); d.setDate(d.getDate() + DIAS_FUTURO_TAR);
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function confirmarFechasFuturas(lotes) {
+    const hoy = hoyISO();
+    const fut = lotes.filter(l => l.fecha_prod && l.fecha_prod > hoy);
+    if (!fut.length) return true;
+    if (fut.some(l => l.fecha_prod > maxFechaTarISO())) { alert("La fecha de producción no puede ser de más de " + DIAS_FUTURO_TAR + " días adelante."); return false; }
+    return confirm("Estos lotes tienen fecha de producción POSTERIOR a hoy:\n" +
+      fut.map(l => l.lote + " → " + l.fecha_prod.split("-").reverse().join("/")).join("\n") + "\n\n¿Es correcto?");
+  }
+
   function llenarUbicaciones() {
     const select = $("ubicacion");
     select.innerHTML = '<option value="">-- Selecciona --</option>';
@@ -2522,7 +2537,7 @@ const App = (() => {
     d.querySelector(".tl-lote").value = datos.lote || "";
     d.querySelector(".tl-pz").value = datos.pz || "";
     d.querySelector(".tl-fecha").value = datos.fecha || hoyISO();
-    d.querySelector(".tl-fecha").max = hoyISO();
+    d.querySelector(".tl-fecha").max = maxFechaTarISO();
     d.querySelector(".tl-quitar").onclick = () => { d.remove(); if (!$("tar-lotes").children.length) agregarRenglonTar(); totalTar(); };
     d.querySelectorAll("input").forEach(i => { i.oninput = totalTar; });
     return d;
@@ -2605,6 +2620,7 @@ const App = (() => {
     }
     const raros = lotes.filter(l => !/^(LM|LB)/.test(l.lote)).map(l => l.lote);
     if (raros.length && !confirm("Estos lotes no empiezan con LM o LB (producto terminado):\n" + raros.join(", ") + "\n\n¿Están bien escritos?")) return;
+    if (!confirmarFechasFuturas(lotes)) return;
     const { total, cap } = totalTar();
     const varias = !tar.actual && total > cap;
     if (total > cap && !varias) return msg(st, "Se pasa de " + fmtNum(cap) + " PZ. Revisa las cantidades.", "error");
@@ -2673,7 +2689,7 @@ const App = (() => {
     const aISO = f => { const m = String(f || "").match(/^(\d{2})\/(\d{2})\/(\d{4})$/); return m ? m[3] + "-" + m[2] + "-" + m[1] : ""; };
     const fila = l => '<div class="tar-lote"><input type="text" class="tl-lote" placeholder="Lote" autocapitalize="characters" value="' + esc(l.lote || "") + '">' +
       '<input type="number" class="tl-pz" placeholder="PZ" min="1" inputmode="numeric" value="' + esc(l.pz || "") + '">' +
-      '<input type="date" class="tl-fecha" max="' + hoyISO() + '" value="' + esc(aISO(l.fecha_prod) || l.fecha || "") + '">' +
+      '<input type="date" class="tl-fecha" max="' + maxFechaTarISO() + '" value="' + esc(aISO(l.fecha_prod) || l.fecha || "") + '">' +
       '<button type="button" class="tl-quitar" title="Quitar">✖</button></div>';
     const cont = $("tar-detalle");
     cont.innerHTML = '<h3 class="tar-sub">✏️ Editar ' + esc(t.id) + "</h3>" +
@@ -2727,6 +2743,7 @@ const App = (() => {
       if (noVan.length && !confirm("Estos lotes no son de " + codigo + " (deberían empezar con " + pref + "):\n" + noVan.join(", ") + "\n\n¿Guardar así?")) return;
       const raros = lotes.filter(l => !/^(LM|LB)/.test(l.lote)).map(l => l.lote);
       if (raros.length && !confirm("Estos lotes no empiezan con LM o LB:\n" + raros.join(", ") + "\n\n¿Están bien escritos?")) return;
+      if (!confirmarFechasFuturas(lotes)) return;
       const btn = $("ted-guardar"); btn.disabled = true; msg(st, "Guardando...");
       try {
         const r = await api("tarima_editar", { id: t.id, codigo: prod.codigo, descripcion: prod.descripcion || "", lotes: lotes, motivo: motivo, cerrar: $("ted-cerrar").checked }, "POST");
